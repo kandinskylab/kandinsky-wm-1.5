@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AR Drive</title>
+<style>
+:root{color-scheme:dark;--bg:#111416;--panel:#1b2023;--line:#343a3d;--ink:#f4f5f1;--muted:#b6c0c3;--green:#c8f18d;--amber:#f4d698}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif}
+main{width:min(1180px,100% - 48px,max(540px,(100svh - 230px) * 16 / 9));margin:32px auto 28px}
+header,.toolbar,.actions,.key-guide,.settings,.telemetry{display:flex;align-items:center;gap:16px}
+header{justify-content:space-between;margin-bottom:16px}
+h1{font-size:clamp(25px,4vw,36px);margin:0;letter-spacing:-.06em;line-height:1}
+.telemetry{gap:12px;color:var(--muted);font:12px ui-monospace,monospace}
+#status{color:var(--amber);font:600 13px system-ui,sans-serif}
+#status[data-state="driving"]{color:var(--green)}
+.viewport{position:relative;display:grid;place-items:center;overflow:hidden;background:#0a0c0d;border:1px solid var(--line);border-radius:12px;aspect-ratio:16/9}
+.viewport:fullscreen{border:0;border-radius:0;aspect-ratio:auto}
+.viewport img{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain}
+.viewport img[hidden]{display:none}
+.readout{position:absolute;left:16px;bottom:16px;display:flex;align-items:baseline;gap:6px;padding:8px 12px;border-radius:8px;background:#0d1114dc;color:var(--muted);font-size:12px}
+.readout output{font:600 26px ui-monospace,monospace;color:var(--ink)}
+.toolbar{justify-content:space-between;flex-wrap:wrap;margin-top:14px}
+.actions,.settings{gap:8px;flex-wrap:wrap}
+button{font:600 14px system-ui,sans-serif;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:9px 13px;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+button:not(:disabled):hover{border-color:var(--muted)}
+button.primary{background:var(--green);color:#182112;border-color:var(--green);min-width:110px}
+:focus-visible{outline:2px solid var(--green);outline-offset:3px}
+.settings{padding:12px 0 0;color:var(--muted);gap:12px 20px;min-height:44px}
+.settings label{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+input{accent-color:var(--green)}
+select,textarea{color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font:inherit}
+textarea{display:block;width:100%;resize:vertical;min-height:53px}
+.settings-panels{display:grid;gap:10px;margin-top:16px}
+.settings-panels details{min-width:0;border:1px solid var(--line);background:var(--panel);border-radius:9px;padding:11px 14px}
+summary{cursor:pointer;color:var(--ink);font-weight:600}
+.panel-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px;margin:12px 0}
+.panel-grid label{display:grid;gap:3px;color:var(--muted)}
+.motion-value{float:right;color:var(--ink);font-variant-numeric:tabular-nums}
+.prompt-row{display:grid;grid-template-columns:70px minmax(115px,150px) minmax(0,1fr);gap:8px;align-items:start;margin-top:8px}
+.prompt-row label{display:grid;gap:4px;color:var(--muted)}
+.prompt-row select{width:100%}
+#prompt-state{position:absolute;bottom:16px;right:16px;max-width:65%;padding:8px 12px;border-radius:8px;background:#0d1114dc;color:var(--green);font-weight:600}
+#prompt-state:empty{display:none}
+#prompt-guide a,.settings-panels a{color:var(--green)}
+#prompt-guide{margin:5px 0;color:var(--muted)}
+.prompt-options{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:10px 0}
+.prompt-options label{display:flex;gap:6px;align-items:center;color:var(--muted)}
+#random-interval{width:4.2em}
+@media(max-width:620px){.prompt-row{grid-template-columns:70px minmax(0,1fr)}.prompt-row label:last-child{grid-column:1/-1}#prompt-state{bottom:8px;right:8px}}
+.key-guide{gap:8px 15px;flex-wrap:wrap;margin-top:13px;color:var(--muted)}
+.key-guide[hidden]{display:none}
+kbd{display:inline-grid;place-content:center;min-width:25px;height:24px;padding:0 5px;border:1px solid var(--line);border-radius:5px;color:var(--ink);background:var(--panel);font:12px ui-monospace,monospace}
+kbd[data-held="true"]{background:var(--green);color:#182112;border-color:var(--green)}
+@media(max-width:620px){main{width:calc(100% - 24px);margin-top:18px}header{align-items:flex-start}.telemetry{flex-wrap:wrap;justify-content:flex-end;gap:3px 9px}.readout{left:8px;bottom:8px}.key-guide{gap:7px 10px}}
+</style>
+</head>
+<body>
+<main>
+<header><h1>AR Drive</h1><div class="telemetry"><span id="resolution"></span><span id="rate" aria-label="Stream frame rate"></span><span id="status" role="status">Connecting</span></div></header>
+<div class="viewport" id="viewport" tabindex="0" aria-label="Driving viewport">
+  <img id="stream" src="/stream" alt="World model driving stream">
+  <img id="poster" src="/frame.jpg" alt="" aria-hidden="true">
+  <div class="readout"><output id="speed" aria-label="Simulated speed">0</output> km/h</div>
+  <div id="prompt-state" role="status"></div>
+</div>
+<div class="toolbar">
+  <div class="actions"><button id="drive" class="primary" disabled>Start drive</button><button id="reset" disabled>Restart</button></div>
+  <button id="fullscreen" type="button" aria-pressed="false">Fullscreen</button>
+</div>
+<div class="settings">
+  <label for="start">Starting image <select id="start" disabled><option>Start frame</option></select></label>
+  <label for="limit">Speed limit <input id="limit" type="range" min="20" max="200" value="30"><output id="limit-value">30 km/h</output></label>
+  <label><input id="show-controls" type="checkbox" checked> Show controls</label>
+</div>
+<div class="key-guide" id="keys">
+  <span><kbd data-key="KeyW">W</kbd> Accelerate</span>
+  <span><kbd data-key="KeyS">S</kbd> Brake</span>
+  <span><kbd data-key="KeyA">A</kbd> <kbd data-key="KeyD">D</kbd> Steer</span>
+  <span><kbd>Space</kbd> Start or pause</span>
+  <span><kbd>R</kbd> Restart</span>
+</div>
+<div class="settings-panels">
+  <details id="motion-panel" hidden>
+    <summary>Driving sensitivity</summary>
+    <div class="panel-grid" id="motion"></div>
+    <details><summary>Advanced</summary><div class="panel-grid" id="motion-advanced"></div></details>
+    <button id="motion-reset" type="button">Reset sensitivity</button>
+  </details>
+  <details id="prompt-panel" hidden>
+    <summary>Driving prompts</summary>
+    <p id="prompt-guide">Apply a preset during a drive, or assign it to a shortcut and edit the action.</p>
+    <div class="prompt-options">
+      <label>Preset <select id="manual-prompt"></select></label>
+      <button type="button" id="apply-prompt" disabled>Apply prompt</button>
+      <label><input type="checkbox" id="random-effects"> Random effects</label>
+      <label>Interval (s) <input type="number" id="random-interval" step="1"></label>
+    </div>
+    <div id="prompt-shortcuts"></div>
+  </details>
+</div>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const drivingKeys = {KeyW:"forward", KeyS:"brake", KeyA:"left", KeyD:"right"};
+const held = new Set();
+const motion = {};
+const shortcuts = [];
+const shortcutSlots = ["7", "8", "9", "0"];
+const availableKeys = [..."0123456789BCEFGHIJKLMNOPQTUVXYZ"];
+const shortcutStorage = "ar-drive-prompt-shortcuts";
+const drive = byId("drive");
+const restart = byId("reset");
+const limit = byId("limit");
+const viewport = byId("viewport");
+const poster = byId("poster");
+let running = false, ready = false, sending = false, dirty = false, resetPending = false, resetting = false;
+let previousFrame = null, driveStartsAt = 0, lastFrameTime = 0, lastRateTime = 0;
+let samples = [], driveSession = 0;
+let randomEffects;
+
+function reflectKeys() {
+  for (const element of document.querySelectorAll("kbd[data-key]")) {
+    element.dataset.held = held.has(element.dataset.key);
+  }
+}
+async function sendInput() {
+  if (sending) { dirty = true; return; }
+  sending = true;
+  const reset = resetPending;
+  resetPending = false;
+  try {
+    const response = await fetch("/keys", {method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({running, keys:[...held].map(key => drivingKeys[key]), speed_limit:Number(limit.value), reset, motion, random_effects:randomEffects})});
+    if (!response.ok) throw Error();
+  } catch (_) {
+    running = false;
+    held.clear();
+    reflectKeys();
+    resetting = false;
+    setStatus("Connection lost");
+  } finally {
+    sending = false;
+    if (dirty) { dirty = false; sendInput(); }
+  }
+}
+function mountSettings(data) {
+  byId("start").disabled = false;
+
+  const resetMotion = [];
+  for (const entry of data.motion) {
+    const label = document.createElement("label");
+    const title = document.createElement("span");
+    const value = document.createElement("output");
+    const slider = document.createElement("input");
+    value.className = "motion-value";
+    title.append(entry.label, value);
+    Object.assign(slider, {type:"range", min:entry.min, max:entry.max, step:entry.step,
+                           id:entry.name});
+    value.htmlFor = slider.id;
+    label.htmlFor = slider.id;
+    label.append(title, slider);
+    const digits = entry.step < .01 ? 3 : 2;
+    const reset = () => {
+      slider.value = entry.default;
+      value.textContent = entry.default.toFixed(digits);
+      delete motion[entry.name];
+    };
+    slider.addEventListener("input", () => {
+      motion[entry.name] = slider.valueAsNumber;
+      value.textContent = slider.valueAsNumber.toFixed(digits);
+      if (running) sendInput();
+    });
+    reset();
+    resetMotion.push(reset);
+    const advanced = ["max_curvature", "lateral_limit"].includes(entry.name);
+    byId(advanced ? "motion-advanced" : "motion").append(label);
+  }
+  byId("motion-reset").addEventListener("click", () => {
+    resetMotion.forEach(reset => reset());
+    if (running) sendInput();
+  });
+  byId("motion-panel").hidden = false;
+  if (!data.prompts.length) return;
+
+  function addPresets(select) {
+    const groups = new Map();
+    for (const preset of data.prompts) {
+      if (!groups.has(preset.group)) {
+        const group = document.createElement("optgroup");
+        group.label = preset.group;
+        select.append(group);
+        groups.set(preset.group, group);
+      }
+      groups.get(preset.group).append(new Option(preset.label, preset.id));
+    }
+  }
+  const manual = byId("manual-prompt");
+  addPresets(manual);
+  byId("apply-prompt").addEventListener("click", () => {
+    const preset = data.prompts.find(preset => preset.id === manual.value);
+    if (preset) {
+      viewport.focus({preventScroll:true});
+      submitPrompt(preset.label, preset.text);
+    }
+  });
+
+  const auto = byId("random-effects"), interval = byId("random-interval");
+  const randomDefaults = data.random_effects;
+  randomEffects = {enabled:randomDefaults.enabled, interval:randomDefaults.interval};
+  auto.checked = randomEffects.enabled;
+  Object.assign(interval, {min:randomDefaults.min, max:randomDefaults.max, value:randomEffects.interval});
+  interval.disabled = !auto.checked;
+  auto.addEventListener("change", () => {
+    randomEffects.enabled = auto.checked;
+    interval.disabled = !auto.checked;
+    sendInput();
+  });
+  interval.addEventListener("change", () => {
+    const value = interval.valueAsNumber;
+    if (Number.isInteger(value) && value >= randomDefaults.min && value <= randomDefaults.max) {
+      randomEffects.interval = value;
+      sendInput();
+    }
+    interval.value = randomEffects.interval;
+  });
+
+  let saved = [];
+  try {
+    const stored = JSON.parse(localStorage.getItem(shortcutStorage));
+    if (Array.isArray(stored)) saved = stored;
+  } catch (_) {}
+  function updateKeys() {
+    for (const shortcut of shortcuts) {
+      for (const option of shortcut.key.options) {
+        option.disabled = !!option.value && shortcuts.some(other => other !== shortcut && other.key.value === option.value);
+      }
+    }
+  }
+  function save() {
+    updateKeys();
+    try {
+      localStorage.setItem(shortcutStorage, JSON.stringify(shortcuts.map(({key, text}) =>
+        ({key:key.value, text:text.value}))));
+    } catch (_) {}
+  }
+  function field(title, control) {
+    const label = document.createElement("label");
+    label.append(title, control);
+    return label;
+  }
+  const used = new Set();
+  for (const [index, defaultKey] of shortcutSlots.entries()) {
+    const row = document.createElement("div");
+    row.className = "prompt-row";
+    const key = document.createElement("select");
+    key.setAttribute("aria-label", `Shortcut ${index + 1} key`);
+    key.add(new Option("Off", ""));
+    availableKeys.forEach(code => key.add(new Option(code, code)));
+    const preset = document.createElement("select");
+    preset.setAttribute("aria-label", `Shortcut ${index + 1} preset`);
+    preset.add(new Option("Custom", ""));
+    addPresets(preset);
+    const text = document.createElement("textarea");
+    text.setAttribute("aria-label", `Shortcut ${index + 1} prompt text`);
+    text.rows = 2;
+    text.maxLength = data.prompt_max_length;
+    text.placeholder = "Describe an event on the road";
+    const stored = saved[index];
+    const restoredKey = stored?.key === "" || availableKeys.includes(stored?.key) ? stored.key : defaultKey;
+    key.value = used.has(restoredKey) ? "" : restoredKey;
+    used.add(key.value);
+    text.value = typeof stored?.text === "string"
+      ? stored.text.slice(0, text.maxLength)
+      : data.prompts.find(preset => preset.id === data.default_bindings[defaultKey])?.text ?? "";
+    function matchPreset() {
+      preset.value = data.prompts.find(entry => entry.text === text.value.trim())?.id ?? "";
+    }
+    matchPreset();
+    preset.addEventListener("change", () => {
+      const action = data.prompts.find(entry => entry.id === preset.value)?.text;
+      if (action) text.value = action;
+      save();
+    });
+    text.addEventListener("input", () => { matchPreset(); save(); });
+    key.addEventListener("change", save);
+    shortcuts.push({key, preset, text});
+    row.append(field("Key", key), field("Preset", preset), field("Action", text));
+    byId("prompt-shortcuts").append(row);
+  }
+  updateKeys();
+  byId("prompt-panel").hidden = false;
+}
+
+let promptSubmission = Promise.resolve();
+function triggerPrompt(key) {
+  const shortcut = shortcuts.find(item => item.key.value === key && item.text.value.trim());
+  if (!shortcut) return;
+  const label = shortcut.preset.value ? shortcut.preset.selectedOptions[0].text : `Custom (${key})`;
+  submitPrompt(label, shortcut.text.value.trim());
+}
+function submitPrompt(label, text) {
+  const session = driveSession;
+  promptSubmission = promptSubmission.then(async () => {
+    if (!running || resetting || session !== driveSession) return;
+    const response = await fetch("/prompt", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({label, text}), signal:AbortSignal.timeout(2500),
+    });
+    if (!response.ok) throw Error();
+  }).catch(() => {
+    byId("prompt-state").textContent = "Could not queue the prompt";
+  });
+}
+
+function setStatus(label, state = "") {
+  const status = byId("status");
+  if (status.textContent !== label) status.textContent = label;
+  status.dataset.state = state;
+}
+function pause() {
+  driveSession += 1;
+  running = false;
+  held.clear();
+  reflectKeys();
+  drive.textContent = "Start drive";
+  sendInput();
+}
+function toggleDrive() {
+  if (!ready || resetting) return;
+  if (running) { pause(); return; }
+  running = true;
+  driveStartsAt = previousFrame ?? 0;
+  samples = [];
+  drive.textContent = "Pause";
+  viewport.focus({preventScroll:true});
+  setStatus("Waiting for video");
+  sendInput();
+}
+function resetDrive() {
+  if (!ready || resetting) return;
+  resetPending = resetting = true;
+  restart.disabled = drive.disabled = true;
+  setStatus("Returning to start");
+  pause();
+}
+drive.addEventListener("click", toggleDrive);
+restart.addEventListener("click", resetDrive);
+limit.addEventListener("input", () => {
+  byId("limit-value").textContent = limit.value + " km/h";
+  if (running) sendInput();
+});
+byId("show-controls").addEventListener("change", event => byId("keys").hidden = !event.target.checked);
+byId("fullscreen").addEventListener("click", async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await viewport.requestFullscreen();
+  } catch (_) {}
+});
+document.addEventListener("fullscreenchange", () => {
+  const fullscreen = Boolean(document.fullscreenElement);
+  byId("fullscreen").setAttribute("aria-pressed", fullscreen);
+  byId("fullscreen").textContent = fullscreen ? "Exit fullscreen" : "Fullscreen";
+});
+addEventListener("keydown", event => {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.target.isContentEditable ||
+      event.target.closest?.("input, button, textarea, select, summary")) return;
+  if (event.code === "Space" || event.code === "KeyR") {
+    event.preventDefault();
+    if (!event.repeat) (event.code === "Space" ? toggleDrive : resetDrive)();
+  } else if (drivingKeys[event.code]) {
+    event.preventDefault();
+    if (running && !event.repeat) { held.add(event.code); reflectKeys(); sendInput(); }
+  } else if (running && !event.repeat && /^(Key[A-Z]|Digit[0-9])$/.test(event.code)) {
+    triggerPrompt(event.code.slice(-1));
+  }
+});
+addEventListener("keyup", event => {
+  if (held.delete(event.code)) { reflectKeys(); if (running) sendInput(); }
+});
+addEventListener("blur", () => { if (running) pause(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden && running) pause(); });
+setInterval(() => { if (running) sendInput(); }, 120);
+
+async function refresh() {
+  try {
+    const response = await fetch("/status", {cache:"no-store", signal:AbortSignal.timeout(1500)});
+    if (!response.ok) throw Error();
+    const data = await response.json();
+    const promptState = data.prompt_error || (data.prompt_pending ? `Preparing ${data.prompt_pending}` : data.prompt_active || "");
+    const promptReadout = byId("prompt-state");
+    if (promptReadout.textContent !== promptState) promptReadout.textContent = promptState;
+    const now = performance.now();
+    if (previousFrame !== null && data.frame !== previousFrame) lastFrameTime = now;
+    if (running && lastFrameTime && now - lastFrameTime < 1000) {
+      samples.push([data.frame, now]);
+      while (samples.length > 2 && now - samples[0][1] > 1200) samples.shift();
+      if (samples.length > 1 && now - lastRateTime > 800 && now - samples[0][1] > 650) {
+        const [frames, time] = samples[0];
+        byId("rate").textContent = Math.min(24, (data.frame - frames) * 1000 / (now - time)).toFixed(0) + " fps";
+        lastRateTime = now;
+      }
+    } else {
+      samples = [];
+      byId("rate").textContent = "";
+    }
+    if (previousFrame === 0 && data.frame > 0 && !poster.naturalWidth)
+      poster.src = "/frame.jpg?v=" + data.frame;
+    previousFrame = data.frame;
+    ready = !data.warming;
+    if (resetting && !resetPending && !sending && !data.resetting) {
+      resetting = false;
+      poster.src = "/frame.jpg?v=" + data.frame;
+      poster.hidden = false;
+    }
+    if (running && data.frame > driveStartsAt && byId("stream").naturalWidth)
+      poster.hidden = true;
+    drive.disabled = restart.disabled = !ready || resetting;
+    byId("apply-prompt").disabled = !ready || resetting || !data.running;
+    byId("speed").textContent = Math.round(data.speed);
+    byId("resolution").textContent = data.resolution.join(" × ");
+    if (data.warming) setStatus(data.warmup ? `Warming up ${data.warmup[0]}/${data.warmup[1]}` : "Warming up");
+    else if (resetting || data.resetting) setStatus("Returning to start");
+    else if (!running) setStatus("Paused");
+    else if (!lastFrameTime || now - lastFrameTime > 1000) setStatus("Waiting for video");
+    else setStatus("Driving", "driving");
+  } catch (_) {
+    if (previousFrame !== null) setStatus("Connection lost");
+  } finally {
+    setTimeout(refresh, 300);
+  }
+}
+async function initialize() {
+  try {
+    const response = await fetch("/settings", {cache:"no-store", signal:AbortSignal.timeout(1500)});
+    if (!response.ok) throw Error();
+    mountSettings(await response.json());
+    refresh();
+  } catch (_) {
+    setStatus("Connecting");
+    setTimeout(initialize, 750);
+  }
+}
+initialize();
+</script>
+</body>
+</html>
